@@ -1,6 +1,6 @@
 // The conport CLI as the mod runs it, and how its answers read. The CLI reads the API key itself:
 // the mod never touches it.
-import { CLI_VERSION } from './version.js'
+import { CLI_VERSION, MOD_VERSION } from './version.js'
 
 /** @import { Refused, Result } from './refusals.js' */
 
@@ -182,7 +182,7 @@ function refusalOfStderr(stderr, code) {
 }
 
 /**
- * Runs `npx -y conport@<CLI_VERSION> <args>` in `cwd` through Herdr's `exec` and reads its JSON:
+ * Runs the pinned CLI in `cwd` through Herdr's `exec`, identifying the mod before the command:
  * `{ok: true, data}`, or `{ok: false, error: {code, fact, action}}`.
  * @param {Exec} exec
  * @param {string[]} args
@@ -192,7 +192,8 @@ function refusalOfStderr(stderr, code) {
 export async function runCli(exec, args, cwd) {
   let result
   try {
-    result = await exec('npx', ['-y', `conport@${CLI_VERSION}`, ...args], { cwd, timeout: CLI_TIMEOUT_MS })
+    const argv = ['-y', `conport@${CLI_VERSION}`, `--caller=conport-herdr/${MOD_VERSION}`, ...args]
+    result = await exec('npx', argv, { cwd, timeout: CLI_TIMEOUT_MS })
   } catch (error) {
     return startFailure(error)
   }

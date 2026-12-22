@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
+import { copyFileSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
+import { pathToFileURL } from 'node:url'
 import { DEFAULT_ROLES } from '../mods/conport/harness.js'
 import {
   acceptProposal,
@@ -21,8 +23,11 @@ import {
   taskPromptArgs
 } from '../mods/conport/launch.js'
 import { agentKey, epicKey, harnessKey } from '../mods/conport/state.js'
-import { CLI_VERSION } from '../mods/conport/version.js'
-import { git, HOME, record, repository, scratch } from './records.mjs'
+import { refusalLine } from '../mods/conport/refusals.js'
+import { CLI_VERSION, MOD_VERSION } from '../mods/conport/version.js'
+import { git, HOME, MOD_DIR, record, repository, scratch } from './records.mjs'
+
+const CLI = ['-y', `conport@${CLI_VERSION}`, `--caller=conport-herdr/${MOD_VERSION}`]
 
 /** A document as the CLI names it: `doc-<N>`, the number never written out. */
 const docRef = (n) => `doc-${n}`
@@ -162,7 +167,7 @@ const input = (epic, extra = {}) => ({
 const steps = (log) =>
   log.map((entry) =>
     entry.step === 'exec'
-      ? `${entry.command} ${entry.command === 'npx' ? entry.args.slice(2, 4).join(' ') : entry.args.slice(2, 5).join(' ')}`
+      ? `${entry.command} ${entry.command === 'npx' ? entry.args.slice(CLI.length, CLI.length + 2).join(' ') : entry.args.slice(2, 5).join(' ')}`
       : entry.step === 'run'
       ? `run ${entry.name}`
       : 'setShared'
@@ -188,7 +193,7 @@ test('startEpic: git first, then the task from the CLI, then git worktree add, t
   assert.deepEqual(list.args, ['-C', `${ROOT}/backend`, 'worktree', 'list', '--porcelain'])
   assert.deepEqual(refs.args, ['-C', ROOT, 'for-each-ref', 'refs/heads/epic-415'])
   assert.deepEqual(cli.args, [
-    '-y', `conport@${CLI_VERSION}`, 'prompt', 'epic', '415', '-p', 'prk7m2qx9d', '--harness', 'claude', '--worktree', W(415),
+    ...CLI, 'prompt', 'epic', '415', '-p', 'prk7m2qx9d', '--harness', 'claude', '--worktree', W(415),
     '--base', 'main', '--implementer', 'conport:sdd-implementer', '--reviewer', 'conport:sdd-task-reviewer',
     '--gap-hunter', 'conport:sdd-gap-hunter', '--final-reviewer', 'conport:sdd-final-reviewer', '--json'
   ])
@@ -443,7 +448,7 @@ test('handToAgent: a task gets its task from the CLI, then a tab task-<id> in th
   const [list, cli, run] = log
   assert.deepEqual(list.args, ['-C', ROOT, 'worktree', 'list', '--porcelain'])
   assert.deepEqual(cli.args, [
-    '-y', `conport@${CLI_VERSION}`, 'prompt', 'task', '31', '-p', 'prk7m2qx9d', '--host', 'herdr', '--mode', 'review', '--agent', 'claude', '--root', ROOT, '--json'
+    ...CLI, 'prompt', 'task', '31', '-p', 'prk7m2qx9d', '--host', 'herdr', '--mode', 'review', '--agent', 'claude', '--root', ROOT, '--json'
   ])
   assert.deepEqual(cli.options, { cwd: ROOT, timeout: 300000 })
   assert.deepEqual(run.args, { space: 'sp181d9986e6b719db33e8a6e91303098d', name: 'task-31', folder: ROOT, argv: ['claude', LONG_TASK] })
@@ -456,7 +461,7 @@ test('handToAgent: a task in each mode, a new space in the root when no space st
     const handed = await handToAgent(deps, hand(mode, 31, { agent: 'codex' }))
     assert.deepEqual(handed, { ok: true, data: { name: 'task-31', command: 'space.new', space: null } }, mode)
     const [, cli, run] = log
-    assert.deepEqual(cli.args.slice(2), ['prompt', 'task', '31', '-p', 'prk7m2qx9d', '--host', 'herdr', '--mode', mode, '--agent', 'codex', '--root', ROOT, '--json'])
+    assert.deepEqual(cli.args, [...CLI, 'prompt', 'task', '31', '-p', 'prk7m2qx9d', '--host', 'herdr', '--mode', mode, '--agent', 'codex', '--root', ROOT, '--json'])
     assert.deepEqual(run, { step: 'run', name: 'space.new', args: { folder: ROOT, tab: 'task-31', argv: ['codex', '--no-daemon', LONG_TASK], machine: '' } })
     assert.equal(shared.get(agentKey(GIT_DIR)), 'codex')
   }
@@ -521,7 +526,7 @@ test('startIdea opens tab idea-<id> with the CLI task', async () => {
   assert.deepEqual(steps(log), ['git worktree list --porcelain', 'npx prompt idea', 'run tab.new', 'setShared'])
   const [, cli, run] = log
   assert.deepEqual(cli.args, [
-    '-y', `conport@${CLI_VERSION}`, 'prompt', 'idea', '2116', '-p', 'prk7m2qx9d', '--host', 'herdr', '--agent', 'claude', '--root', ROOT, '--json'
+    ...CLI, 'prompt', 'idea', '2116', '-p', 'prk7m2qx9d', '--host', 'herdr', '--agent', 'claude', '--root', ROOT, '--json'
   ])
   assert.deepEqual(cli.options, { cwd: ROOT, timeout: 300000 })
   assert.deepEqual(run.args, { space: 'sp181d9986e6b719db33e8a6e91303098d', name: 'idea-2116', folder: ROOT, argv: ['claude', LONG_TASK] })
@@ -576,8 +581,8 @@ test('startSpec passes the base of the main checkout', async () => {
   assert.deepEqual(steps(doc.log), ['git worktree list --porcelain', 'npx prompt spec', 'run tab.new', 'setShared'])
   const [list, cli, run] = doc.log
   assert.deepEqual(list.args, ['-C', ROOT, 'worktree', 'list', '--porcelain'])
-  assert.deepEqual(cli.args.slice(2), [
-    'prompt', 'spec', docRef(245), '-p', 'prk7m2qx9d', '--host', 'herdr', '--agent', 'claude', '--root', ROOT, '--base', 'trunk', '--json'
+  assert.deepEqual(cli.args, [
+    ...CLI, 'prompt', 'spec', docRef(245), '-p', 'prk7m2qx9d', '--host', 'herdr', '--agent', 'claude', '--root', ROOT, '--base', 'trunk', '--json'
   ])
   assert.deepEqual(run.args, { space: 'sp181d9986e6b719db33e8a6e91303098d', name: docRef(245), folder: ROOT, argv: ['claude', LONG_TASK] })
   assert.equal(doc.shared.get(agentKey(GIT_DIR)), 'claude')
@@ -586,8 +591,8 @@ test('startSpec passes the base of the main checkout', async () => {
   const epic = mainOn('main')
   const built = await startSpec(epic.deps, launch({ target: { epic: 1597 }, agent: 'codex' }))
   assert.deepEqual(built.data, { name: 'plan-1597', command: 'tab.new', space: 'sp181d9986e6b719db33e8a6e91303098d' })
-  assert.deepEqual(epic.log[1].args.slice(2), [
-    'prompt', 'spec', 'task-1597', '-p', 'prk7m2qx9d', '--host', 'herdr', '--agent', 'codex', '--root', ROOT, '--base', 'main', '--json'
+  assert.deepEqual(epic.log[1].args, [
+    ...CLI, 'prompt', 'spec', 'task-1597', '-p', 'prk7m2qx9d', '--host', 'herdr', '--agent', 'codex', '--root', ROOT, '--base', 'main', '--json'
   ])
 })
 
@@ -663,13 +668,83 @@ function cliOnly(answer) {
   return { exec, calls }
 }
 
+test('both proposal decisions preserve the CLI refusal and use Refresh only without an action', async () => {
+  for (const code of [
+    'expected_hash_required', 'invalid_expected_hash', 'rendered_document_content', 'document_changed',
+    'expected_hash_missing', 'task_write_unknown', 'document_hash_missing', 'proposal_state_missing', 'document_write_unknown'
+  ]) {
+    for (const decide of [acceptProposal, declineProposal]) {
+      for (const action of ['Check the saved proposal in ConPort.', '']) {
+        const message = 'Updated the answer. The edit stopped.'
+        const stdout = JSON.stringify({ ok: false, error: { code, message, action } })
+        const { deps, log } = world({ cli: () => ({ code: 1, stdout, stderr: '' }) })
+        const result = await decide(deps, { doc: 301, project: 'p', root: ROOT, reason: 'Out of scope' })
+        assert.deepEqual(result, { ok: false, error: { code, fact: message, action } })
+        assert.equal(refusalLine(result.error), `${message} — ${action || 'press Refresh.'}`)
+        assert.deepEqual(steps(log), [decide === acceptProposal ? 'npx proposal accept' : 'npx proposal decline'])
+      }
+    }
+  }
+})
+
+/** Load the real sheet and launch code with the desktop's three imports supplied by the test. */
+async function sheetHost(t) {
+  const dir = scratch(t)
+  writeFileSync(join(dir, 'package.json'), '{"type":"module"}')
+  for (const file of readdirSync(MOD_DIR).filter(name => name.endsWith('.js'))) {
+    copyFileSync(join(MOD_DIR, file), join(dir, file))
+  }
+  const stub = (name, source) => {
+    const folder = join(dir, 'node_modules', name)
+    mkdirSync(folder, { recursive: true })
+    writeFileSync(join(folder, 'package.json'), '{"type":"module","exports":"./index.js"}')
+    writeFileSync(join(folder, 'index.js'), source)
+  }
+  stub('gpui-kit', 'export class View {} export let div')
+  stub('gpui-base', 'export let h_flex, Input, InputState, Scrollbar, v_flex')
+  stub('herdr', `
+    export let agents, focused, home, knownAgents, panes, readTextFile, setShared, shared, spaces, theme
+    export const host = {}
+    export const exec = (...args) => host.exec(...args)
+    export const run = (...args) => host.run(...args)
+  `)
+  const { host } = await import(pathToFileURL(join(dir, 'node_modules/herdr/index.js')).href)
+  const { default: ConportMod } = await import(pathToFileURL(join(dir, 'main.js')).href)
+  return { host, ConportMod }
+}
+
+test('refusedProposalNeverLaunches: submitSheet keeps the refusal and the sheet open without starting an idea', async (t) => {
+  const { host, ConportMod } = await sheetHost(t)
+  for (const kind of ['proposal', 'decline']) {
+    const error = { code: 'document_changed', message: 'The document changed.', action: 'Check the saved proposal in ConPort.' }
+    const stdout = JSON.stringify({ ok: false, error })
+    const { deps, log } = world({ cli: () => ({ code: 1, stdout, stderr: '' }) })
+    Object.assign(host, deps)
+    const sheet = { kind, proposal: { doc: 301 } }
+    const view = Object.assign(new ConportMod(), {
+      sheet, sheetAgent: 'claude', known: { ok: true, data: record('known-agents.json') },
+      current: () => ({ root: ROOT, gitDir: GIT_DIR }), handle: () => 'prk7m2qx9d',
+      reason: { value: () => 'Out of scope' },
+      readAfterStart: () => assert.fail('a refusal must not mark the proposal as changed')
+    })
+    let submitted
+    const cx = { notify() {}, spawn(fn) { submitted = fn(cx) } }
+    view.submitSheet(cx)
+    await submitted
+    assert.deepEqual(view.refusal, { code: error.code, fact: error.message, action: error.action })
+    assert.equal(view.sheet, sheet)
+    assert.equal(view.busy, false)
+    assert.deepEqual(steps(log), [kind === 'proposal' ? 'npx proposal accept' : 'npx proposal decline'])
+  }
+})
+
 test('acceptProposal answers the task; a refusal opens nothing', async () => {
   const runs = []
   const run = (name) => runs.push(name)
   const accepted = cliOnly(() => ({ code: 0, stdout: JSON.stringify({ task: 2301 }), stderr: '' }))
   assert.deepEqual(await acceptProposal({ exec: accepted.exec, run }, { doc: 301, project: 'prk7m2qx9d', root: ROOT }), { ok: true, data: { task: 2301 } })
   assert.deepEqual(accepted.calls, [
-    { command: 'npx', args: ['-y', `conport@${CLI_VERSION}`, 'proposal', 'accept', docRef(301), '-p', 'prk7m2qx9d', '--json'], options: { cwd: ROOT, timeout: 300000 } }
+    { command: 'npx', args: [...CLI, 'proposal', 'accept', docRef(301), '-p', 'prk7m2qx9d', '--json'], options: { cwd: ROOT, timeout: 300000 } }
   ])
 
   const body = { ok: false, error: { code: 'proposal_closed', message: `proposal ${docRef(301)} is declined`, action: 'refresh the list' } }
@@ -701,7 +776,7 @@ test('declineProposal without a reason is reason_missing', async () => {
 test('declineProposal passes the reason to the CLI and answers nothing more', async () => {
   const { exec, calls } = cliOnly(() => ({ code: 0, stdout: JSON.stringify({ doc: 301, state: 'declined' }), stderr: '' }))
   assert.deepEqual(await declineProposal({ exec }, { doc: 301, project: 'p', root: ROOT, reason: ' Not ours. ' }), { ok: true, data: null })
-  assert.deepEqual(calls[0].args.slice(2), ['proposal', 'decline', docRef(301), '-p', 'p', '--reason', 'Not ours.', '--json'])
+  assert.deepEqual(calls[0].args, [...CLI, 'proposal', 'decline', docRef(301), '-p', 'p', '--reason', 'Not ours.', '--json'])
   assert.deepEqual(calls[0].options, { cwd: ROOT, timeout: 300000 })
 
   const body = { ok: false, error: { code: 'not_a_proposal', message: `${docRef(301)} is not a proposal`, action: 'name a proposal' } }

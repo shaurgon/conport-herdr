@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import {
   CLI_TIMEOUT_MS,
@@ -14,7 +15,7 @@ import {
   taskCounts,
   taskCountsLine
 } from '../mods/conport/cli.js'
-import { CLI_VERSION } from '../mods/conport/version.js'
+import { CLI_VERSION, MOD_VERSION } from '../mods/conport/version.js'
 
 /** A document as the CLI names it: `doc-<N>`, the number never written out. */
 const docRef = (n) => `doc-${n}`
@@ -29,7 +30,9 @@ function fakeExec(answer) {
   return { exec, calls }
 }
 
-test('runCli runs the pinned CLI through npx in the root, with a limit of 300 s', async () => {
+test('passesWrapperVersion: runCli identifies the mod before the command, with a limit of 300 s', async () => {
+  const manifest = JSON.parse(readFileSync(new URL('../mods/conport/mod.json', import.meta.url), 'utf8'))
+  assert.equal(MOD_VERSION, manifest.version)
   const { exec, calls } = fakeExec(() => ({ code: 0, stdout: '{"project":"prk7m2qx9d","epics":[]}', stderr: '' }))
   const answer = await runCli(exec, ['epic', 'list', '-p', 'acme', '--json'], '/r')
   assert.deepEqual(answer, { ok: true, data: { project: 'prk7m2qx9d', epics: [] } })
@@ -37,7 +40,7 @@ test('runCli runs the pinned CLI through npx in the root, with a limit of 300 s'
   assert.deepEqual(calls, [
     {
       command: 'npx',
-      args: ['-y', `conport@${CLI_VERSION}`, 'epic', 'list', '-p', 'acme', '--json'],
+      args: ['-y', `conport@${CLI_VERSION}`, `--caller=conport-herdr/${MOD_VERSION}`, 'epic', 'list', '-p', 'acme', '--json'],
       options: { cwd: '/r', timeout: 300000 }
     }
   ])
@@ -142,8 +145,9 @@ test('readEpicTasks reads every page of 200 tasks of the epic', async () => {
   assert.equal(read.data.length, 450)
   assert.equal(read.data.at(-1).status, 'CANCELLED')
   assert.deepEqual(
-    calls.map((call) => call.args.slice(2)),
+    calls.map((call) => call.args),
     [0, 200, 400].map((offset) => [
+      '-y', `conport@${CLI_VERSION}`, `--caller=conport-herdr/${MOD_VERSION}`,
       'api', 'tasks', 'list', '--parent_task_id', '412', '--status', 'ALL', '--include_snoozed', 'true',
       '--limit', '200', '--offset', String(offset), '--project', 'prk7m2qx9d'
     ])
